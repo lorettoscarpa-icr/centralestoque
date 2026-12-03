@@ -6651,11 +6651,82 @@ function peConfirmarEnvio(){
     _pePersistir(did,fid,_epl,exists,'Envio confirmado &mdash; baixado do estoque','',d);
   }
   var _sentEtiq=sent;
-  function _ofereceEtiq(){setTimeout(function(){if(confirm('Envio confirmado!\n\nImprimir as etiquetas Loretto para colar nas caixas?'))peImprimirEtiquetas(_sentEtiq,fid);},150);}
+  var _ehAvulso=!!(_peEnvio&&_peEnvio.avulso);
+  function _ofereceEtiq(){setTimeout(function(){
+    // Envio avulso (sem pedido no sistema da fabrica): gera o romaneio em PDF
+    // automaticamente pra ela imprimir e por dentro da caixa com a mercadoria.
+    if(_ehAvulso){try{peImprimirRomaneio(_sentEtiq,fid);}catch(e){}}
+    if(confirm('Envio confirmado!\n\nImprimir as etiquetas Loretto para colar nas caixas?'))peImprimirEtiquetas(_sentEtiq,fid);
+  },150);}
   if(!_db){aplica({},false);peEnvioFechar();_ofereceEtiq();return;}
   _db.collection('ls_pe').doc(did).get().then(function(sp){aplica(sp.exists?sp.data():{},sp.exists);}).catch(function(){aplica({},false);});
   peEnvioFechar();_ofereceEtiq();
 }
+/* ===== Romaneio em PDF do envio avulso =====
+   A Ana Flora (fabrica) gera o envio e as etiquetas por aqui e NAO precisa lancar
+   pedido no sistema dela antes (a Loretto nao exige nota). Esta funcao monta um
+   romaneio imprimivel (modelo . cor . numeracao . qtd) com os pares que ela acabou
+   de enviar, no mesmo mecanismo de impressao das etiquetas (abre popup -> Salvar como PDF). */
+function peImprimirRomaneio(grade,fid){
+  var itens=peGradeParaEtiquetas(grade);
+  if(!itens.length){toast('Nada para o romaneio');return false;}
+  // agrupa por modelo+cor, juntando as numeracoes, e ordena por numero
+  var grupos={},ordem=[],totGeral=0;
+  itens.forEach(function(e){
+    var ch=e.nome+'||'+e.cor+'||'+(e.ref||'');
+    if(!grupos[ch]){grupos[ch]={nome:e.nome,cor:e.cor,ref:e.ref,nums:{},tot:0};ordem.push(ch);}
+    grupos[ch].nums[e.numero]=(grupos[ch].nums[e.numero]||0)+e.qtd;
+    grupos[ch].tot+=e.qtd;totGeral+=e.qtd;
+  });
+  var _fab='';try{_fab=(typeof _FAB_PERFIL!=='undefined'&&_FAB_PERFIL)||(typeof repFabNome==='function'&&repFabNome(fid))||'';}catch(e){}
+  var _hoje=new Date();
+  var _dataBR=('0'+_hoje.getDate()).slice(-2)+'/'+('0'+(_hoje.getMonth()+1)).slice(-2)+'/'+_hoje.getFullYear();
+  var linhas=ordem.map(function(ch){
+    var g=grupos[ch];
+    var nums=Object.keys(g.nums).sort(function(a,b){return (parseFloat(a)||0)-(parseFloat(b)||0);});
+    var cols=nums.map(function(n){return '<span class="rom-n">'+escapeHtml(n)+'<b>'+g.nums[n]+'</b></span>';}).join('');
+    return '<tr><td class="rom-mc"><div class="rom-mod">'+escapeHtml(g.nome)+'</div><div class="rom-cor">'+escapeHtml(g.cor)+(g.ref?' &middot; ref '+escapeHtml(g.ref):'')+'</div></td><td class="rom-nums">'+cols+'</td><td class="rom-tot">'+g.tot+'</td></tr>';
+  }).join('');
+  var html='<div class="rom-folha">'+
+    '<div class="rom-head"><div class="rom-brand">LORETTO SCARPA</div><div class="rom-sub">Romaneio de envio</div></div>'+
+    '<div class="rom-meta"><div><b>Fábrica:</b> '+escapeHtml(_fab||'—')+'</div><div><b>Data:</b> '+_dataBR+'</div></div>'+
+    '<table class="rom-tab"><thead><tr><th>Modelo / Cor</th><th>Numeração × qtd</th><th>Pares</th></tr></thead><tbody>'+linhas+'</tbody>'+
+    '<tfoot><tr><td colspan="2" class="rom-tfl">Total de pares enviados</td><td class="rom-tot">'+totGeral+'</td></tr></tfoot></table>'+
+    '<div class="rom-foot">Confira os pares ao receber. Pague somente o que chegou.</div>'+
+    '</div>';
+  var estilos='*{box-sizing:border-box}'+
+    'html,body{margin:0;padding:0;background:#fff;color:#1c241a;font:13px/1.4 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}'+
+    '@page{size:A4;margin:14mm}'+
+    '.rom-folha{max-width:180mm;margin:0 auto}'+
+    '.rom-head{border-bottom:3px solid #c9a84c;padding-bottom:8px;margin-bottom:12px}'+
+    '.rom-brand{font-size:22px;font-weight:800;letter-spacing:.14em;color:#1e3123}'+
+    '.rom-sub{font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:#8a7a3a;margin-top:2px}'+
+    '.rom-meta{display:flex;justify-content:space-between;gap:16px;margin-bottom:12px;font-size:13px}'+
+    '.rom-tab{width:100%;border-collapse:collapse}'+
+    '.rom-tab th{text-align:left;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#6a7360;border-bottom:1px solid #d6dccb;padding:6px 8px}'+
+    '.rom-tab td{padding:8px;border-bottom:1px solid #eef0e8;vertical-align:top}'+
+    '.rom-mod{font-weight:700;font-size:14px}'+
+    '.rom-cor{color:#6a7360;font-size:12px}'+
+    '.rom-nums{display:block}'+
+    '.rom-n{display:inline-block;border:1px solid #d6dccb;border-radius:6px;padding:2px 7px;margin:2px 4px 2px 0;font-size:12px}'+
+    '.rom-n b{margin-left:5px;color:#1e3123}'+
+    '.rom-tot{text-align:center;font-weight:800;font-size:15px;width:60px}'+
+    '.rom-tfl{text-align:right;font-weight:700}'+
+    '.rom-tab tfoot td{border-top:2px solid #c9a84c;border-bottom:0;padding-top:10px}'+
+    '.rom-foot{margin-top:14px;font-size:11px;color:#8a7a3a;border-top:1px dashed #d6dccb;padding-top:8px}'+
+    '.pp-msg{display:none}'+
+    '@media screen{body{background:#eef0ea}.rom-folha{background:#fff;padding:18mm;margin:18px auto;box-shadow:0 6px 24px rgba(0,0,0,.12)}.pp-msg{display:flex;align-items:center;justify-content:center;text-align:center;color:#3a4a2c;padding:18px;font-size:14px}.pp-msg b{color:#314b21}}';
+  var doc='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Romaneio Loretto</title><style>'+estilos+'</style></head><body>'+
+    '<div class="pp-msg"><div>Romaneio pronto.<br>Na janela de impressão, escolha <b>Salvar como PDF</b> (ou imprima).<br><br>Pode fechar esta aba depois.</div></div>'+
+    html+
+    '<scr'+'ipt>function _rImp(){try{window.focus();}catch(e){}window.print();}window.onload=function(){setTimeout(_rImp,260);};window.onafterprint=function(){try{window.close();}catch(e){}};<\/scr'+'ipt>'+
+    '</body></html>';
+  var win=window.open('','_blank','width=620,height=800');
+  if(!win){toast('Libere os pop-ups do navegador pra gerar o romaneio');return false;}
+  win.document.open();win.document.write(doc);win.document.close();
+  return true;
+}
+window.peImprimirRomaneio=peImprimirRomaneio;
 /* ===== Etiquetas Loretto no painel da fabrica =====
    A fabrica configura o TAMANHO e o LAYOUT no aparelho dela (igual a nossa tela),
    mas so enxerga os modelos do pronta-entrega dela. O leao vem do nosso painel. */
